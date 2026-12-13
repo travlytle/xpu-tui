@@ -111,7 +111,7 @@ func TestCollectorDebugDefaultUsesPrivateTempFile(t *testing.T) {
 		t.Fatal("expected a temp debug log file to be created")
 	}
 	name := collectorLogFile.Name()
-	if filepath.Dir(name) != dir || !strings.HasPrefix(filepath.Base(name), "xpu-smi-tui-collector-") {
+	if filepath.Dir(name) != dir || !strings.HasPrefix(filepath.Base(name), "xpu-tui-collector-") {
 		t.Errorf("unexpected temp log path %q", name)
 	}
 	st, err := os.Stat(name)

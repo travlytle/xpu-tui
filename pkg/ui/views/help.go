@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
 
 	"charm.land/lipgloss/v2"
 )
@@ -19,7 +19,7 @@ func RenderHelp(width int, height int) string {
 		modalWidth = 30 // below this the divider's Repeat count went negative
 	}
 
-	title := styles.HighlightText.Render("❓ XPU-SMI TUI - KEYBOARD SHORTCUTS & MANUAL")
+	title := styles.HighlightText.Render("❓ XPU-TUI - KEYBOARD SHORTCUTS & MANUAL")
 	divider := styles.SubtleText.Render(strings.Repeat("─", modalWidth-4))
 
 	shortcuts := []struct {

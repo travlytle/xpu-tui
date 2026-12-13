@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 
 	"charm.land/lipgloss/v2"
 )

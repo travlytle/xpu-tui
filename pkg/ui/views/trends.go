@@ -5,9 +5,9 @@ import (
 	"math"
 	"strings"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/components"
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/ui/components"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 
 	"charm.land/lipgloss/v2"
 )

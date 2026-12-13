@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/components"
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/ui/components"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -25,7 +25,7 @@ func TestModelLifecycle(t *testing.T) {
 
 	// 1. Initial view before data loads
 	initialView := m.View().Content
-	if !strings.Contains(initialView, "XPU-SMI") {
+	if !strings.Contains(initialView, "XPU-TUI") {
 		t.Errorf("Initial view should contain title banner")
 	}
 

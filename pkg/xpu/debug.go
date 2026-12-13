@@ -56,13 +56,13 @@ func logCollector(format string, args ...any) {
 		if p := collectorDebugLogPath(); p != "" {
 			f, err = os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		} else {
-			f, err = os.CreateTemp("", "xpu-smi-tui-collector-*.log")
+			f, err = os.CreateTemp("", "xpu-tui-collector-*.log")
 		}
 		if err != nil {
 			return
 		}
 		collectorLogFile = f
-		fmt.Fprintf(f, "# xpu-smi-tui collector timing log, started %s\n", time.Now().Format(time.RFC3339))
+		fmt.Fprintf(f, "# xpu-tui collector timing log, started %s\n", time.Now().Format(time.RFC3339))
 	})
 	if collectorLogFile == nil {
 		return

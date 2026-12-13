@@ -9,7 +9,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
 )
 
 // MultiChartOptions configures an overlay of any number of series, each drawn

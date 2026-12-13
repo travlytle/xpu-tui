@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Renamed the project, Go module (`github.com/travlytle/xpu-tui`), CLI binary (`xpu-tui`), Debian package (`xpu-tui`), and shell completions from `xpu-smi-tui`, reflecting that telemetry comes directly from Level Zero Sysman, sysfs, and fdinfo without `xpu-smi`.
+- Clean break: the `.deb` replaces `xpu-smi-tui` (`Replaces`/`Breaks`) and installs `/usr/bin/xpu-tui` without a legacy symlink. Saved preferences move to `~/.config/xpu-tui/` with a read fallback to `~/.config/xpu-smi-tui/`.
+
 ## 0.2.5
 
 - System fans: motherboard fans from hwmon, as a strip on Overview and a chart at the end of Trends, with rpm, duty and whether the firmware curve or software is setting them. Names come from lm-sensors config. The exporter adds `xpu_system_fan_rpm` and `xpu_system_fan_duty_percent`, and the Grafana dashboard adds System fans RPM and PWM duty panels.

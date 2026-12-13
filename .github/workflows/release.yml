@@ -21,7 +21,7 @@ jobs:
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
       - run: make all deb
       - name: Package binaries
-        run: tar -czf "xpu-smi-tui_$(cat VERSION)_linux_amd64.tar.gz" xpu-smi-tui xpu-exporter LICENSE README.md
+        run: tar -czf "xpu-tui_$(cat VERSION)_linux_amd64.tar.gz" xpu-tui xpu-exporter LICENSE README.md
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="## $(cat VERSION)" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md

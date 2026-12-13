@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
 
 	"charm.land/lipgloss/v2"
 )

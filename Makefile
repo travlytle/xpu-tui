@@ -1,4 +1,4 @@
-APP_NAME=xpu-smi-tui
+APP_NAME=xpu-tui
 EXPORTER_NAME=xpu-exporter
 VERSION := $(shell cat VERSION)
 LDFLAGS := -s -w -X main.AppVersion=$(VERSION)

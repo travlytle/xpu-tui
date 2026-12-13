@@ -9,10 +9,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/components"
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/views"
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/ui/components"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/ui/views"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -909,11 +909,11 @@ func logMsg(msg tea.Msg) {
 	}
 
 	debugLogOnce.Do(func() {
-		f, err := os.CreateTemp("", "xpu-smi-tui-keys-*.log")
+		f, err := os.CreateTemp("", "xpu-tui-keys-*.log")
 		if err == nil {
 			debugLogFile = f
 			debugLogPath = f.Name()
-			fmt.Fprintf(f, "# xpu-smi-tui message log, started %s\n", time.Now().Format(time.RFC3339))
+			fmt.Fprintf(f, "# xpu-tui message log, started %s\n", time.Now().Format(time.RFC3339))
 		}
 	})
 	if debugLogFile == nil {

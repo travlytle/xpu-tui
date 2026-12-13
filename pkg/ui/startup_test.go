@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 )
 
 // blockingCollector's Discover blocks until release is closed, standing in

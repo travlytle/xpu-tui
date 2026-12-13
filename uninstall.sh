@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# xpu-smi-tui uninstaller script
+# xpu-tui uninstaller script
 #
 set -euo pipefail
 
-APP_NAME="xpu-smi-tui"
+APP_NAME="xpu-tui"
 
 # Colors for terminal output
 BOLD="\033[1m"
@@ -27,7 +27,7 @@ warn() {
 }
 
 echo -e "${CYAN}${BOLD}"
-echo "  🗑 XPU-SMI TUI UNINSTALLER"
+echo "  🗑 XPU-TUI UNINSTALLER"
 echo -e "${RESET}"
 
 removed=0

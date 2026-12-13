@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 )
 
 // stuckCollector blocks in CollectStats until released, standing in for a

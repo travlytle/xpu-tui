@@ -1,4 +1,4 @@
-module github.com/travlytle/xpu-smi-tui
+module github.com/travlytle/xpu-tui
 
 go 1.26.7
 

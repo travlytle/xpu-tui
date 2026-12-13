@@ -1,6 +1,6 @@
-#compdef xpu-smi-tui
+#compdef xpu-tui
 
-_xpu_smi_tui() {
+_xpu_tui() {
     _arguments -s \
         '(-d --demo)'{-d,--demo}'[Start in simulation/demo mode]' \
         '--demo-cards[Simulated cards in demo mode (implies --demo)]:cards:(1 2 3 4 6 8)' \
@@ -13,4 +13,4 @@ _xpu_smi_tui() {
         '(-h --help)'{-h,--help}'[Print help message and exit]'
 }
 
-_xpu_smi_tui "$@"
+_xpu_tui "$@"

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# xpu-smi-tui universal installer script
+# xpu-tui universal installer script
 #
 set -euo pipefail
 
-APP_NAME="xpu-smi-tui"
+APP_NAME="xpu-tui"
 VERSION="$(cat "$(dirname "${BASH_SOURCE[0]}")/VERSION")"
 
 # Colors for terminal output
@@ -46,7 +46,7 @@ show_help() {
     echo "  --system       Install system-wide (/usr/local/bin, requires sudo)"
     echo "  --no-perfmon   With --system: do not grant the binary CAP_PERFMON (it is what lets"
     echo "                 it read exact A-series VRAM and PCIe throughput without root)"
-    echo "  --uninstall    Uninstall xpu-smi-tui and shell completions"
+    echo "  --uninstall    Uninstall xpu-tui and shell completions"
     echo "  -h, --help     Show this help message"
     echo ""
 }
@@ -89,7 +89,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo -e "${CYAN}${BOLD}"
-echo "  ⚡ XPU-SMI TUI INSTALLER (v${VERSION})"
+echo "  ⚡ XPU-TUI INSTALLER (v${VERSION})"
 echo -e "${RESET}"
 
 # Determine installation paths
@@ -146,23 +146,23 @@ if [ -d "${SCRIPT_DIR}/completions" ]; then
     info "Installing shell completions..."
 
     # Bash completion
-    if [ -f "${SCRIPT_DIR}/completions/xpu-smi-tui.bash" ]; then
+    if [ -f "${SCRIPT_DIR}/completions/xpu-tui.bash" ]; then
         mkdir -p "${BASH_COMP_DIR}"
-        cp "${SCRIPT_DIR}/completions/xpu-smi-tui.bash" "${BASH_COMP_DIR}/${APP_NAME}"
+        cp "${SCRIPT_DIR}/completions/xpu-tui.bash" "${BASH_COMP_DIR}/${APP_NAME}"
         success "Bash completion installed to ${BASH_COMP_DIR}/${APP_NAME}"
     fi
 
     # Zsh completion
-    if [ -f "${SCRIPT_DIR}/completions/_xpu-smi-tui" ]; then
+    if [ -f "${SCRIPT_DIR}/completions/_xpu-tui" ]; then
         mkdir -p "${ZSH_COMP_DIR}"
-        cp "${SCRIPT_DIR}/completions/_xpu-smi-tui" "${ZSH_COMP_DIR}/_${APP_NAME}"
+        cp "${SCRIPT_DIR}/completions/_xpu-tui" "${ZSH_COMP_DIR}/_${APP_NAME}"
         success "Zsh completion installed to ${ZSH_COMP_DIR}/_${APP_NAME}"
     fi
 
     # Fish completion
-    if [ -f "${SCRIPT_DIR}/completions/xpu-smi-tui.fish" ]; then
+    if [ -f "${SCRIPT_DIR}/completions/xpu-tui.fish" ]; then
         mkdir -p "${FISH_COMP_DIR}"
-        cp "${SCRIPT_DIR}/completions/xpu-smi-tui.fish" "${FISH_COMP_DIR}/${APP_NAME}.fish"
+        cp "${SCRIPT_DIR}/completions/xpu-tui.fish" "${FISH_COMP_DIR}/${APP_NAME}.fish"
         success "Fish completion installed to ${FISH_COMP_DIR}/${APP_NAME}.fish"
     fi
 fi

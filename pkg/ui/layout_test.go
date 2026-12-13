@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/components"
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/views"
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/ui/components"
+	"github.com/travlytle/xpu-tui/pkg/ui/views"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"

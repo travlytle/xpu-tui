@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui"
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/ui"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -43,8 +43,8 @@ func main() {
 	)
 
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "⚡ XPU-SMI TUI - Terminal Dashboard for Intel GPUs (v%s)\n\n", version())
-		fmt.Fprintf(os.Stderr, "Usage: xpu-smi-tui [options]\n\n")
+		fmt.Fprintf(os.Stderr, "⚡ XPU-TUI - Terminal Dashboard for Intel GPUs (v%s)\n\n", version())
+		fmt.Fprintf(os.Stderr, "Usage: xpu-tui [options]\n\n")
 		fmt.Fprintf(os.Stderr, "Options:\n")
 		flag.PrintDefaults()
 		fmt.Fprintf(os.Stderr, "\nBuilt with Charm (Bubble Tea & Lip Gloss) for Intel Arc and Data Center GPUs.\n")
@@ -58,7 +58,7 @@ func main() {
 	flag.Parse()
 
 	if *versionFlag || *shortVersion {
-		fmt.Printf("xpu-smi-tui version %s\n", version())
+		fmt.Printf("xpu-tui version %s\n", version())
 		os.Exit(0)
 	}
 
@@ -114,7 +114,7 @@ func main() {
 	// Release the collector before exiting, whichever way Run returned.
 	model.Close()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error running xpu-smi-tui: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error running xpu-tui: %v\n", err)
 		os.Exit(1)
 	}
 }

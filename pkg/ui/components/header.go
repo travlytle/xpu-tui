@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
 
 	"charm.land/lipgloss/v2"
 )
@@ -89,7 +89,7 @@ func RenderHeader(activeTab TabType, staleFor time.Duration, paused bool, isDemo
 	// richest that fits is used, rather than gating each part on its own width
 	// threshold: separate thresholds do not compose, which is how the previous
 	// header wrapped into nine rows at around 100 columns.
-	brand := styles.TitleStyle.Render("⚡ XPU-SMI")
+	brand := styles.TitleStyle.Render("⚡ XPU-TUI")
 	variants := []struct {
 		tabs, right string
 	}{

@@ -1,6 +1,6 @@
 [Unit]
 Description=Intel GPU telemetry exporter for Prometheus, running as %i
-Documentation=https://github.com/travlytle/xpu-smi-tui
+Documentation=https://github.com/travlytle/xpu-tui
 After=network-online.target
 Wants=network-online.target
 

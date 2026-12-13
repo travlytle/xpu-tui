@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 
 	"charm.land/lipgloss/v2"
 )

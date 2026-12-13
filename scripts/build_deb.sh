@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Build Debian/Ubuntu package (.deb) for xpu-smi-tui
+# Build Debian/Ubuntu package (.deb) for xpu-tui
 #
 set -euo pipefail
 
-APP_NAME="xpu-smi-tui"
+APP_NAME="xpu-tui"
 VERSION="$(cat "$(dirname "${BASH_SOURCE[0]}")/../VERSION")"
 ARCH="amd64"
 DEB_NAME="${APP_NAME}_${VERSION}_${ARCH}.deb"
@@ -34,14 +34,14 @@ chmod 755 "${BUILD_ROOT}/usr/bin/xpu-exporter"
 install -D -m 644 "${SCRIPT_DIR}/packaging/xpu-exporter@.service" "${BUILD_ROOT}/lib/systemd/system/xpu-exporter@.service"
 
 # Install completions
-if [ -f "${SCRIPT_DIR}/completions/xpu-smi-tui.bash" ]; then
-    cp "${SCRIPT_DIR}/completions/xpu-smi-tui.bash" "${BUILD_ROOT}/usr/share/bash-completion/completions/${APP_NAME}"
+if [ -f "${SCRIPT_DIR}/completions/xpu-tui.bash" ]; then
+    cp "${SCRIPT_DIR}/completions/xpu-tui.bash" "${BUILD_ROOT}/usr/share/bash-completion/completions/${APP_NAME}"
 fi
-if [ -f "${SCRIPT_DIR}/completions/_xpu-smi-tui" ]; then
-    cp "${SCRIPT_DIR}/completions/_xpu-smi-tui" "${BUILD_ROOT}/usr/share/zsh/vendor-completions/_${APP_NAME}"
+if [ -f "${SCRIPT_DIR}/completions/_xpu-tui" ]; then
+    cp "${SCRIPT_DIR}/completions/_xpu-tui" "${BUILD_ROOT}/usr/share/zsh/vendor-completions/_${APP_NAME}"
 fi
-if [ -f "${SCRIPT_DIR}/completions/xpu-smi-tui.fish" ]; then
-    cp "${SCRIPT_DIR}/completions/xpu-smi-tui.fish" "${BUILD_ROOT}/usr/share/fish/vendor_completions.d/${APP_NAME}.fish"
+if [ -f "${SCRIPT_DIR}/completions/xpu-tui.fish" ]; then
+    cp "${SCRIPT_DIR}/completions/xpu-tui.fish" "${BUILD_ROOT}/usr/share/fish/vendor_completions.d/${APP_NAME}.fish"
 fi
 
 # Docs
@@ -64,14 +64,16 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: Travis Lytle <travlytle@gmail.com>
-Homepage: https://github.com/travlytle/xpu-smi-tui
+Homepage: https://github.com/travlytle/xpu-tui
 Depends: debconf (>= 0.5) | debconf-2.0, procps
 Recommends: libcap2-bin, libze1, libze-intel-gpu1
+Replaces: xpu-smi-tui (<< 0.3.0)
+Breaks: xpu-smi-tui (<< 0.3.0)
 Description: Terminal dashboard and Prometheus exporter for Intel GPUs
- xpu-smi-tui is a terminal dashboard for Intel Arc GPUs: live readings, trend
+ xpu-tui is a terminal dashboard for Intel Arc GPUs: live readings, trend
  charts and per-process VRAM. xpu-exporter serves the same telemetry to
  Prometheus; enable it with systemctl enable --now xpu-exporter@<user>. A
- Grafana dashboard is in /usr/share/doc/xpu-smi-tui.
+ Grafana dashboard is in /usr/share/doc/xpu-tui.
  .
  Telemetry is read in-process from Level Zero Sysman; xpu-smi is not needed.
  At install it asks whether to grant the binary CAP_PERFMON, which gives exact

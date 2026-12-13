@@ -1,6 +1,6 @@
-# bash completion for xpu-smi-tui
+# bash completion for xpu-tui
 
-_xpu_smi_tui_completions() {
+_xpu_tui_completions() {
     local cur prev opts
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
@@ -40,4 +40,4 @@ _xpu_smi_tui_completions() {
     fi
 }
 
-complete -F _xpu_smi_tui_completions xpu-smi-tui
+complete -F _xpu_tui_completions xpu-tui

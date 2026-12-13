@@ -1,30 +1,30 @@
-# xpu-smi-tui
+# xpu-tui
 
-[![CI](https://github.com/travlytle/xpu-smi-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/travlytle/xpu-smi-tui/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/travlytle/xpu-smi-tui)](https://github.com/travlytle/xpu-smi-tui/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/travlytle/xpu-smi-tui/total)](https://github.com/travlytle/xpu-smi-tui/releases)
-[![Go](https://img.shields.io/github/go-mod/go-version/travlytle/xpu-smi-tui)](go.mod)
-[![License](https://img.shields.io/github/license/travlytle/xpu-smi-tui)](LICENSE)
+[![CI](https://github.com/travlytle/xpu-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/travlytle/xpu-tui/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/travlytle/xpu-tui)](https://github.com/travlytle/xpu-tui/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/travlytle/xpu-tui/total)](https://github.com/travlytle/xpu-tui/releases)
+[![Go](https://img.shields.io/github/go-mod/go-version/travlytle/xpu-tui)](go.mod)
+[![License](https://img.shields.io/github/license/travlytle/xpu-tui)](LICENSE)
 
 Terminal dashboard and Prometheus exporter for Intel Arc GPUs. Reads Level Zero Sysman, sysfs and fdinfo directly; `xpu-smi` is not required.
 
-![xpu-smi-tui demo](docs/demo-v0.2.4-r2.gif)
+![xpu-tui demo](docs/demo-v0.2.4-r2.gif)
 
 ## Install
 
 Requires Linux x86_64 and the Level Zero runtime (`libze1`, `libze-intel-gpu1`).
 
-**Release:** download the `.deb` or tarball from [Releases](https://github.com/travlytle/xpu-smi-tui/releases).
+**Release:** download the `.deb` or tarball from [Releases](https://github.com/travlytle/xpu-tui/releases).
 
 ```bash
-sudo apt install ./xpu-smi-tui_*.deb
+sudo apt install ./xpu-tui_*.deb
 ```
 
 **Go** (1.26+, needs `gcc`):
 
 ```bash
-go install github.com/travlytle/xpu-smi-tui@latest
-go install github.com/travlytle/xpu-smi-tui/cmd/xpu-exporter@latest
+go install github.com/travlytle/xpu-tui@latest
+go install github.com/travlytle/xpu-tui/cmd/xpu-exporter@latest
 ```
 
 **Source:** `make build`, or `./install.sh` to install with shell completions.
@@ -32,7 +32,7 @@ go install github.com/travlytle/xpu-smi-tui/cmd/xpu-exporter@latest
 Exact A-series VRAM and accurate PCIe throughput need `CAP_PERFMON` (the .deb and `sudo ./install.sh --system` grant it):
 
 ```bash
-sudo setcap cap_perfmon+ep "$(command -v xpu-smi-tui)"
+sudo setcap cap_perfmon+ep "$(command -v xpu-tui)"
 ```
 
 ## Usage
@@ -57,7 +57,7 @@ Press `?` for keys, `i` for what each reading means, `t` to cycle themes, `v` to
 xpu-exporter --listen :9835
 ```
 
-The .deb installs it with a systemd unit: `sudo systemctl enable --now xpu-exporter@$USER` (unit file: `packaging/xpu-exporter@.service`). Grafana dashboard: `packaging/grafana/xpu-gpu.json`, also in `/usr/share/doc/xpu-smi-tui/`.
+The .deb installs it with a systemd unit: `sudo systemctl enable --now xpu-exporter@$USER` (unit file: `packaging/xpu-exporter@.service`). Grafana dashboard: `packaging/grafana/xpu-gpu.json`, also in `/usr/share/doc/xpu-tui/`.
 
 ## License
 

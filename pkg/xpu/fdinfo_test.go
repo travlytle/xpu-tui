@@ -214,7 +214,7 @@ func TestOwnHelpersAreExcluded(t *testing.T) {
 	if !isOwnHelper("xpu-smi") {
 		t.Error("xpu-smi should be treated as the collector's own helper")
 	}
-	for _, c := range []string{"llama-server", "vllm", "xpu-smi-tui-other", "python3"} {
+	for _, c := range []string{"llama-server", "vllm", "xpu-tui-other", "python3"} {
 		if isOwnHelper(c) {
 			t.Errorf("%q wrongly excluded", c)
 		}

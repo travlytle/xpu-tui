@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/internal/sysman"
+	"github.com/travlytle/xpu-tui/internal/sysman"
 )
 
 type sysmanPrev struct {

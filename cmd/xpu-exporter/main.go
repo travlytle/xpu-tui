@@ -1,4 +1,4 @@
-// Command xpu-exporter is the always-on counterpart to xpu-smi-tui: it polls
+// Command xpu-exporter is the always-on counterpart to xpu-tui: it polls
 // the same collector and serves the result in Prometheus's text format, so a
 // Prometheus + Grafana stack elsewhere on the network gets continuous
 // history without anyone needing a terminal open. See pkg/exporter for what
@@ -22,8 +22,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/exporter"
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/exporter"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 )
 
 // AppVersion is set at build time with -ldflags "-X main.AppVersion=...".

@@ -6,9 +6,9 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/components"
-	"github.com/travlytle/xpu-smi-tui/pkg/ui/styles"
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/ui/components"
+	"github.com/travlytle/xpu-tui/pkg/ui/styles"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 )
 
 // SystemFan is a motherboard fan with its RPM history.

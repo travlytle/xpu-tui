@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/internal/sysman"
+	"github.com/travlytle/xpu-tui/internal/sysman"
 )
 
 func b70Sample(rx, tx, energy, ts uint64) sysman.Sample {

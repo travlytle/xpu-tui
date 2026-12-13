@@ -3,7 +3,7 @@ package ui
 import (
 	"time"
 
-	"github.com/travlytle/xpu-smi-tui/pkg/xpu"
+	"github.com/travlytle/xpu-tui/pkg/xpu"
 )
 
 // TickMsg signals the periodic telemetry refresh. Gen identifies the tick
