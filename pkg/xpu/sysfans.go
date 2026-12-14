@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // SystemFan is one motherboard (or other non-GPU) fan from hwmon.
@@ -27,6 +28,14 @@ const defaultHwmonRoot = "/sys/class/hwmon"
 
 var defaultSensorsConfigs = []string{"/etc/sensors3.conf", "/etc/sensors.d/*"}
 
+type fanHeader struct {
+	key           string
+	label         string
+	rpmPath       string
+	pwmPath       string
+	pwmEnablePath string
+}
+
 // SystemFans reads every non-GPU fan that hwmon reports. A header with
 // nothing plugged in reads 0 rpm and no pwm; it is left out. Labels come from
 // the chip when it has them (few do), then from lm-sensors' config ("label
@@ -34,7 +43,11 @@ var defaultSensorsConfigs = []string{"/etc/sensors3.conf", "/etc/sensors.d/*"}
 type SystemFans struct {
 	hwmonRoot string
 	labels    map[string]map[string]string // chip prefix -> sensor -> label
-	seen      map[string]bool              // fans shown once stay, even at 0 rpm
+
+	mu         sync.Mutex
+	discovered bool
+	headers    []fanHeader
+	seen       map[string]bool // fans shown once stay, even at 0 rpm
 }
 
 // NewSystemFans loads the lm-sensors labels once.
@@ -52,17 +65,28 @@ func newSystemFans(hwmonRoot string, configs []string) *SystemFans {
 
 var fanInput = regexp.MustCompile(`^fan(\d+)_input$`)
 
-// Read returns the fans in a stable order: by chip, then sensor number.
-func (s *SystemFans) Read() []SystemFan {
+// discover enumerates non-GPU hwmon fan headers once so steady-state polls only
+// read the small set of RPM/PWM files instead of globbing and scanning every
+// hwmon chip directory on every tick.
+func (s *SystemFans) discover() []fanHeader {
 	dirs, _ := filepath.Glob(filepath.Join(s.hwmonRoot, "hwmon*"))
-	sort.Slice(dirs, func(i, j int) bool { return chipName(dirs[i]) < chipName(dirs[j]) })
-	var fans []SystemFan
+	type chipDir struct {
+		dir  string
+		chip string
+	}
+	chips := make([]chipDir, 0, len(dirs))
 	for _, dir := range dirs {
 		chip := chipName(dir)
 		if chip == "" || gpuHwmon[chip] {
 			continue
 		}
-		entries, _ := os.ReadDir(dir)
+		chips = append(chips, chipDir{dir: dir, chip: chip})
+	}
+	sort.Slice(chips, func(i, j int) bool { return chips[i].chip < chips[j].chip })
+
+	var headers []fanHeader
+	for _, cd := range chips {
+		entries, _ := os.ReadDir(cd.dir)
 		var nums []int
 		for _, e := range entries {
 			if m := fanInput.FindStringSubmatch(e.Name()); m != nil {
@@ -72,36 +96,70 @@ func (s *SystemFans) Read() []SystemFan {
 		}
 		sort.Ints(nums)
 		for _, n := range nums {
-			sensor := "fan" + strconv.Itoa(n)
-			rpm, ok := readFloat(filepath.Join(dir, sensor+"_input"))
-			if !ok {
-				continue
+			numStr := strconv.Itoa(n)
+			sensor := "fan" + numStr
+			label := sensor
+			if l := readString(filepath.Join(cd.dir, sensor+"_label")); l != "" {
+				label = l
 			}
-			key := chip + "/" + sensor
-			f := SystemFan{Key: key, RPM: rpm, DutyPct: -1, Label: sensor}
-			// hwmon pairs pwmN with fanN on the common Super I/O chips.
-			if pwm, ok := readFloat(filepath.Join(dir, "pwm"+strconv.Itoa(n))); ok {
-				f.DutyPct = pwm / 255 * 100
-				if mode, ok := readFloat(filepath.Join(dir, "pwm"+strconv.Itoa(n)+"_enable")); ok {
-					f.Control = controlName(int(mode))
-				}
-			}
-			if rpm <= 0 && !s.seen[key] {
-				continue // nothing connected
-			}
-			s.seen[key] = true
-			if l := readString(filepath.Join(dir, sensor+"_label")); l != "" {
-				f.Label = l
-			}
-			switch l := s.label(chip, sensor); l {
+			switch l := s.label(cd.chip, sensor); l {
 			case ignored:
 				continue
 			case "":
 			default:
-				f.Label = l
+				label = l
 			}
-			fans = append(fans, f)
+			h := fanHeader{
+				key:     cd.chip + "/" + sensor,
+				label:   label,
+				rpmPath: filepath.Join(cd.dir, sensor+"_input"),
+			}
+			pwmPath := filepath.Join(cd.dir, "pwm"+numStr)
+			if _, err := os.Stat(pwmPath); err == nil {
+				h.pwmPath = pwmPath
+				enPath := filepath.Join(cd.dir, "pwm"+numStr+"_enable")
+				if _, err := os.Stat(enPath); err == nil {
+					h.pwmEnablePath = enPath
+				}
+			}
+			headers = append(headers, h)
 		}
+	}
+	return headers
+}
+
+// Read returns the fans in a stable order: by chip, then sensor number.
+func (s *SystemFans) Read() []SystemFan {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.discovered {
+		s.headers = s.discover()
+		s.discovered = true
+	}
+
+	var fans []SystemFan
+	for _, h := range s.headers {
+		rpm, ok := readFloat(h.rpmPath)
+		if !ok {
+			continue
+		}
+		f := SystemFan{Key: h.key, RPM: rpm, DutyPct: -1, Label: h.label}
+		if h.pwmPath != "" {
+			if pwm, ok := readFloat(h.pwmPath); ok {
+				f.DutyPct = pwm / 255 * 100
+				if h.pwmEnablePath != "" {
+					if mode, ok := readFloat(h.pwmEnablePath); ok {
+						f.Control = controlName(int(mode))
+					}
+				}
+			}
+		}
+		if rpm <= 0 && !s.seen[h.key] {
+			continue // nothing connected
+		}
+		s.seen[h.key] = true
+		fans = append(fans, f)
 	}
 	return fans
 }
@@ -130,11 +188,8 @@ func (s *SystemFans) label(chip, sensor string) string {
 func chipName(dir string) string { return readString(filepath.Join(dir, "name")) }
 
 func readString(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
+	s, _ := readTrimmed(path)
+	return s
 }
 
 func readFloat(path string) (float64, bool) {

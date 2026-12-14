@@ -14,3 +14,5 @@ func Open() (*Sysman, error) {
 func (s *Sysman) Devices() []Device { return nil }
 
 func (s *Sysman) Sample(int) (Sample, error) { return Sample{}, ErrUnavailable }
+
+func (s *Sysman) SampleGroups(int, GroupMask) (Sample, error) { return Sample{}, ErrUnavailable }

@@ -100,6 +100,15 @@ func NewIioCollector() *IioCollector {
 	}
 }
 
+// Active reports whether IIO perf counters are currently open for bdf.
+// When true, callers can skip Sysman's redundant PCIe counter reads.
+func (c *IioCollector) Active(bdf string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	card := c.cards[bdf]
+	return card != nil && len(card.in) > 0 && len(card.out) > 0
+}
+
 // Close releases every open counter.
 func (c *IioCollector) Close() {
 	c.mu.Lock()

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // DefaultSysfsRoot is where the kernel exposes PCI devices.
@@ -220,6 +222,78 @@ type idleSample struct {
 	at          time.Time
 }
 
+// displayRefreshInterval bounds how often DRM connector status files are
+// re-read. Monitors are not hot-plugged at 1 Hz, and reading every connector's
+// status file on every tick was a noticeable share of sysfs CPU time.
+const displayRefreshInterval = 10 * time.Second
+
+type tempSensorMeta struct {
+	index      int
+	label      string
+	inputPath  string
+	critC      float64
+	emergencyC float64
+	maxC       float64
+}
+
+type gtMeta struct {
+	name     string
+	tile     string
+	dir      string
+	isI915   bool
+	idleName string
+	rpnMHz   float64
+	rp0MHz   float64
+	rpeMHz   float64
+	rpaMHz   float64
+}
+
+type displayConn struct {
+	name       string
+	statusPath string
+}
+
+type pcieMeta struct {
+	resolved    bool
+	sourceDir   string
+	sourceBDF   string
+	maxWidth    int
+	maxSpeedGTs float64
+}
+
+// cardCache holds per-card sysfs paths and immutable hardware metadata
+// discovered once so steady-state polls only read volatile counters/values.
+type cardCache struct {
+	mu sync.Mutex
+
+	resolved string
+	driver   string
+
+	hwmonLoaded        bool
+	hwmon              string
+	temps              []tempSensorMeta
+	hasCoreAndMemTemps bool
+	energyCardPath     string
+	energyPkgPath      string
+	powerCapPath       string
+	powerCritW         float64
+	powerCapInterval   float64
+
+	gtsLoaded bool
+	gts       []gtMeta
+
+	pcieLoaded bool
+	pcie       pcieMeta
+
+	displaysLoaded bool
+	displayConns   []displayConn
+	lastDisplays   []string
+	displaysAt     time.Time
+
+	drmNodesLoaded bool
+	drmNodes       []string
+}
+
 // SysfsCollector reads per-card detail straight from sysfs.
 //
 // It holds the previous sample of every monotonic counter it turns into a rate
@@ -236,6 +310,7 @@ type SysfsCollector struct {
 	lastCard map[string]energySample
 	lastPkg  map[string]energySample
 	lastIdle map[string]idleSample // keyed by bdf + "/" + gt
+	cards    map[string]*cardCache // keyed by caller bdf
 }
 
 // NewSysfsCollector creates a collector rooted at the real sysfs tree. An empty
@@ -250,6 +325,7 @@ func NewSysfsCollector(root string) *SysfsCollector {
 		lastCard: make(map[string]energySample),
 		lastPkg:  make(map[string]energySample),
 		lastIdle: make(map[string]idleSample),
+		cards:    make(map[string]*cardCache),
 	}
 }
 
@@ -257,12 +333,41 @@ func (c *SysfsCollector) devicePath(bdf string, parts ...string) string {
 	return filepath.Join(append([]string{c.root, bdf}, parts...)...)
 }
 
+// readTrimmed reads a small sysfs attribute with a single open/read/close on a
+// stack buffer, avoiding os.ReadFile's fstat + 4 KiB heap allocation + EOF read
+// on every attribute. Falls back to os.ReadFile if a value fills the buffer.
 func readTrimmed(path string) (string, bool) {
-	data, err := os.ReadFile(path)
+	var fd int
+	var err error
+	for {
+		fd, err = unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != unix.EINTR {
+			break
+		}
+	}
 	if err != nil {
 		return "", false
 	}
-	return strings.TrimSpace(string(data)), true
+	var buf [256]byte
+	var n int
+	for {
+		n, err = unix.Read(fd, buf[:])
+		if err != unix.EINTR {
+			break
+		}
+	}
+	_ = unix.Close(fd)
+	if err != nil {
+		return "", false
+	}
+	if n == len(buf) {
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return "", false
+		}
+		return strings.TrimSpace(string(data)), true
+	}
+	return strings.TrimSpace(string(buf[:n])), true
 }
 
 func readFloatFile(path string) (float64, bool) {
@@ -473,8 +578,12 @@ func readGTFreq(gtDir string) GTFreq {
 
 func readThrottle(gtDir string) ThrottleFlags {
 	dir := filepath.Join(gtDir, "freq0", "throttle")
+	status := readFlagFile(filepath.Join(dir, "status"))
+	if !status {
+		return ThrottleFlags{Reasons: "none"}
+	}
 	t := ThrottleFlags{
-		Status:       readFlagFile(filepath.Join(dir, "status")),
+		Status:       true,
 		PL1:          readFlagFile(filepath.Join(dir, "reason_pl1")),
 		PL2:          readFlagFile(filepath.Join(dir, "reason_pl2")),
 		PL4:          readFlagFile(filepath.Join(dir, "reason_pl4")),
@@ -635,8 +744,11 @@ func readI915Freq(gtDir string) GTFreq {
 
 func readI915Throttle(gtDir string) ThrottleFlags {
 	flag := func(reason string) bool { return readFlagFile(filepath.Join(gtDir, "throttle_reason_"+reason)) }
+	if !flag("status") {
+		return ThrottleFlags{Reasons: "none"}
+	}
 	t := ThrottleFlags{
-		Status:       flag("status"),
+		Status:       true,
 		PL1:          flag("pl1"),
 		PL2:          flag("pl2"),
 		PL4:          flag("pl4"),
@@ -805,6 +917,393 @@ func (c *SysfsCollector) resolveBDF(bdf string) (string, bool) {
 	return "", false
 }
 
+// cardFor returns the per-BDF metadata cache entry, creating it on first use.
+func (c *SysfsCollector) cardFor(bdf string) *cardCache {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cc, ok := c.cards[bdf]
+	if !ok {
+		cc = &cardCache{}
+		c.cards[bdf] = cc
+	}
+	return cc
+}
+
+// resolveBDFCached returns the canonical sysfs BDF directory name for bdf,
+// caching positive lookups so steady-state polls skip os.Stat. Unknown BDFs
+// are not inserted into c.cards.
+func (c *SysfsCollector) resolveBDFCached(bdf string) (*cardCache, string, bool) {
+	c.mu.Lock()
+	cc := c.cards[bdf]
+	c.mu.Unlock()
+	if cc != nil {
+		cc.mu.Lock()
+		resolved := cc.resolved
+		cc.mu.Unlock()
+		if resolved != "" {
+			return cc, resolved, true
+		}
+	}
+	resolved, ok := c.resolveBDF(bdf)
+	if !ok {
+		return nil, "", false
+	}
+	cc = c.cardFor(bdf)
+	cc.mu.Lock()
+	cc.resolved = resolved
+	cc.mu.Unlock()
+	return cc, resolved, true
+}
+
+// HasCoreAndMemoryTemps reports whether hwmon for bdf was observed to expose
+// both "pkg" (core) and "vram" (memory) temperature sensors, allowing callers
+// to skip redundant Sysman temperature reads.
+func (c *SysfsCollector) HasCoreAndMemoryTemps(bdf string) bool {
+	c.mu.Lock()
+	cc := c.cards[bdf]
+	c.mu.Unlock()
+	if cc == nil {
+		return false
+	}
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	return cc.hasCoreAndMemTemps
+}
+
+func discoverHwmonMeta(hwmon string) (temps []tempSensorMeta, hasCoreAndMem bool, energyCard, energyPkg, capPath string, critW, capInterval float64) {
+	if inputs, err := filepath.Glob(filepath.Join(hwmon, "temp*_input")); err == nil {
+		temps = make([]tempSensorMeta, 0, len(inputs))
+		var hasPkg, hasVram bool
+		for _, inputPath := range inputs {
+			stem := strings.TrimSuffix(filepath.Base(inputPath), "_input")
+			idx, err := strconv.Atoi(strings.TrimPrefix(stem, "temp"))
+			if err != nil {
+				continue
+			}
+			label, ok := readTrimmed(filepath.Join(hwmon, stem+"_label"))
+			if !ok {
+				label = stem
+				if idx == 1 {
+					label = "pkg"
+				}
+			}
+			if label == "pkg" {
+				hasPkg = true
+			} else if label == "vram" {
+				hasVram = true
+			}
+			m := tempSensorMeta{index: idx, label: label, inputPath: inputPath}
+			if v, ok := readFloatFile(filepath.Join(hwmon, stem+"_crit")); ok {
+				m.critC = v / 1000.0
+			}
+			if v, ok := readFloatFile(filepath.Join(hwmon, stem+"_emergency")); ok {
+				m.emergencyC = v / 1000.0
+			}
+			if v, ok := readFloatFile(filepath.Join(hwmon, stem+"_max")); ok {
+				m.maxC = v / 1000.0
+			}
+			temps = append(temps, m)
+		}
+		sort.Slice(temps, func(i, j int) bool { return temps[i].index < temps[j].index })
+		hasCoreAndMem = hasPkg && hasVram
+	}
+
+	if _, labelled := readTrimmed(filepath.Join(hwmon, "energy1_label")); !labelled {
+		p := filepath.Join(hwmon, "energy1_input")
+		if _, err := os.Stat(p); err == nil {
+			energyCard = p
+		}
+	} else if labels, err := filepath.Glob(filepath.Join(hwmon, "energy*_label")); err == nil {
+		for _, labelPath := range labels {
+			stem := strings.TrimSuffix(filepath.Base(labelPath), "_label")
+			label, ok := readTrimmed(labelPath)
+			if !ok {
+				continue
+			}
+			inPath := filepath.Join(hwmon, stem+"_input")
+			switch label {
+			case "card":
+				energyCard = inPath
+			case "pkg":
+				energyPkg = inPath
+			}
+		}
+	}
+
+	for _, dom := range []string{"power1", "power2"} {
+		for _, name := range []string{"_cap", "_max"} {
+			p := filepath.Join(hwmon, dom+name)
+			if _, ok := readFloatFile(p); !ok {
+				continue
+			}
+			capPath = p
+			if iv, ok := readFloatFile(filepath.Join(hwmon, dom+name+"_interval")); ok {
+				capInterval = iv
+			}
+			if cv, ok := readFloatFile(filepath.Join(hwmon, dom+"_crit")); ok {
+				critW = cv / 1e6
+			}
+			return
+		}
+	}
+	return
+}
+
+func (c *SysfsCollector) discoverGTsMeta(resolved string) []gtMeta {
+	tiles, err := filepath.Glob(c.devicePath(resolved, "tile*"))
+	if err != nil {
+		return nil
+	}
+	if len(tiles) == 0 {
+		gts, err := filepath.Glob(c.devicePath(resolved, "drm", "card*", "gt", "gt*"))
+		if err != nil || len(gts) == 0 {
+			return nil
+		}
+		sort.Strings(gts)
+		out := make([]gtMeta, 0, len(gts))
+		for _, gtDir := range gts {
+			name := filepath.Base(gtDir)
+			get := func(f string) float64 {
+				v, _ := readFloatFile(filepath.Join(gtDir, f))
+				return v
+			}
+			out = append(out, gtMeta{
+				name:     name,
+				tile:     "tile0",
+				dir:      gtDir,
+				isI915:   true,
+				idleName: name + "-rc",
+				rpnMHz:   get("rps_RPn_freq_mhz"),
+				rp0MHz:   get("rps_RP0_freq_mhz"),
+				rpeMHz:   get("rps_RP1_freq_mhz"),
+			})
+		}
+		return out
+	}
+	sort.Strings(tiles)
+	var out []gtMeta
+	for _, tile := range tiles {
+		gts, err := filepath.Glob(filepath.Join(tile, "gt*"))
+		if err != nil {
+			continue
+		}
+		sort.Strings(gts)
+		tileName := filepath.Base(tile)
+		for _, gtDir := range gts {
+			freq := filepath.Join(gtDir, "freq0")
+			get := func(f string) float64 {
+				v, _ := readFloatFile(filepath.Join(freq, f))
+				return v
+			}
+			idleName, _ := readTrimmed(filepath.Join(gtDir, "gtidle", "name"))
+			out = append(out, gtMeta{
+				name:     filepath.Base(gtDir),
+				tile:     tileName,
+				dir:      gtDir,
+				idleName: idleName,
+				rpnMHz:   get("rpn_freq"),
+				rp0MHz:   get("rp0_freq"),
+				rpeMHz:   get("rpe_freq"),
+				rpaMHz:   get("rpa_freq"),
+			})
+		}
+	}
+	return out
+}
+
+func (c *SysfsCollector) discoverPcieMeta(resolved string) pcieMeta {
+	var pm pcieMeta
+	real, err := filepath.EvalSymlinks(c.devicePath(resolved))
+	if err != nil {
+		return pm
+	}
+	for dir := filepath.Dir(real); pciBDFPattern.MatchString(filepath.Base(dir)); dir = filepath.Dir(dir) {
+		maxWidth, ok := readIntFile(filepath.Join(dir, "max_link_width"))
+		if !ok || maxWidth <= 1 {
+			continue
+		}
+		pm.resolved = true
+		pm.sourceDir = dir
+		pm.sourceBDF = filepath.Base(dir)
+		pm.maxWidth = maxWidth
+		if s, ok := readTrimmed(filepath.Join(dir, "max_link_speed")); ok {
+			pm.maxSpeedGTs = parseLinkSpeed(s)
+		}
+		return pm
+	}
+	return pm
+}
+
+func (c *SysfsCollector) readPcieCached(cc *cardCache, resolved string) PcieLink {
+	cc.mu.Lock()
+	loaded := cc.pcieLoaded
+	pm := cc.pcie
+	cc.mu.Unlock()
+	if !loaded {
+		pm = c.discoverPcieMeta(resolved)
+		cc.mu.Lock()
+		cc.pcie = pm
+		cc.pcieLoaded = true
+		cc.mu.Unlock()
+	}
+
+	var link PcieLink
+	devDir := c.devicePath(resolved)
+	if s, ok := readTrimmed(filepath.Join(devDir, "current_link_speed")); ok {
+		link.LocalSpeed = parseLinkSpeed(s)
+	}
+	if v, ok := readIntFile(filepath.Join(devDir, "current_link_width")); ok {
+		link.LocalWidth = v
+	}
+	if pm.resolved {
+		link.Resolved = true
+		link.SourceBDF = pm.sourceBDF
+		link.MaxWidth = pm.maxWidth
+		link.MaxSpeedGTs = pm.maxSpeedGTs
+		if s, ok := readTrimmed(filepath.Join(pm.sourceDir, "current_link_speed")); ok {
+			link.SpeedGTs = parseLinkSpeed(s)
+		}
+		if v, ok := readIntFile(filepath.Join(pm.sourceDir, "current_link_width")); ok {
+			link.Width = v
+		}
+	}
+	return link
+}
+
+func (c *SysfsCollector) readGTsCached(cc *cardCache, resolved string, now time.Time) []GTStats {
+	cc.mu.Lock()
+	loaded := cc.gtsLoaded
+	gts := cc.gts
+	cc.mu.Unlock()
+	if !loaded {
+		gts = c.discoverGTsMeta(resolved)
+		if len(gts) > 0 {
+			cc.mu.Lock()
+			cc.gts = gts
+			cc.gtsLoaded = true
+			cc.mu.Unlock()
+		}
+	}
+	if len(gts) == 0 {
+		return nil
+	}
+	out := make([]GTStats, 0, len(gts))
+	for _, g := range gts {
+		if g.isI915 {
+			get := func(name string) float64 {
+				v, _ := readFloatFile(filepath.Join(g.dir, name))
+				return v
+			}
+			f := GTFreq{
+				CurMHz: get("rps_cur_freq_mhz"),
+				ActMHz: get("rps_act_freq_mhz"),
+				MinMHz: get("rps_min_freq_mhz"),
+				MaxMHz: get("rps_max_freq_mhz"),
+				RpnMHz: g.rpnMHz,
+				Rp0MHz: g.rp0MHz,
+				RpeMHz: g.rpeMHz,
+			}
+			if s, ok := readTrimmed(filepath.Join(g.dir, "slpc_power_profile")); ok {
+				f.Profile = parseSelectedProfile(s)
+			}
+			idle := GTIdle{Name: g.idleName}
+			if residency, ok := readUintFile(filepath.Join(g.dir, "rc6_residency_ms")); ok {
+				idle = c.deriveBusy(idle, resolved+"/tile0/"+g.name, residency, now)
+			}
+			out = append(out, GTStats{
+				Name:     g.name,
+				Tile:     g.tile,
+				Freq:     f,
+				Throttle: readI915Throttle(g.dir),
+				Idle:     idle,
+			})
+			continue
+		}
+
+		freqDir := filepath.Join(g.dir, "freq0")
+		get := func(name string) float64 {
+			v, _ := readFloatFile(filepath.Join(freqDir, name))
+			return v
+		}
+		f := GTFreq{
+			CurMHz: get("cur_freq"),
+			ActMHz: get("act_freq"),
+			MinMHz: get("min_freq"),
+			MaxMHz: get("max_freq"),
+			RpnMHz: g.rpnMHz,
+			Rp0MHz: g.rp0MHz,
+			RpeMHz: g.rpeMHz,
+			RpaMHz: g.rpaMHz,
+		}
+		if s, ok := readTrimmed(filepath.Join(freqDir, "power_profile")); ok {
+			f.Profile = parseSelectedProfile(s)
+		}
+		idleDir := filepath.Join(g.dir, "gtidle")
+		idle := GTIdle{Name: g.idleName}
+		if s, ok := readTrimmed(filepath.Join(idleDir, "idle_status")); ok {
+			idle.Status = s
+		}
+		if residency, ok := readUintFile(filepath.Join(idleDir, "idle_residency_ms")); ok {
+			idle = c.deriveBusy(idle, resolved+"/"+g.tile+"/"+g.name, residency, now)
+		}
+		out = append(out, GTStats{
+			Name:     g.name,
+			Tile:     g.tile,
+			Freq:     f,
+			Throttle: readThrottle(g.dir),
+			Idle:     idle,
+		})
+	}
+	return out
+}
+
+func (c *SysfsCollector) readDisplaysCached(cc *cardCache, resolved string, now time.Time) []string {
+	cc.mu.Lock()
+	loaded := cc.displaysLoaded
+	conns := cc.displayConns
+	lastAt := cc.displaysAt
+	cached := cc.lastDisplays
+	cc.mu.Unlock()
+
+	if loaded && !lastAt.IsZero() && now.Sub(lastAt) < displayRefreshInterval {
+		if len(cached) == 0 {
+			return nil
+		}
+		return append([]string(nil), cached...)
+	}
+
+	if !loaded {
+		statuses, err := filepath.Glob(c.devicePath(resolved, "drm", "card*", "card*-*", "status"))
+		if err == nil {
+			sort.Strings(statuses)
+			conns = make([]displayConn, 0, len(statuses))
+			for _, path := range statuses {
+				name := filepath.Base(filepath.Dir(path))
+				if _, connector, found := strings.Cut(name, "-"); found {
+					name = connector
+				}
+				conns = append(conns, displayConn{name: name, statusPath: path})
+			}
+		}
+		cc.mu.Lock()
+		cc.displayConns = conns
+		cc.displaysLoaded = true
+		cc.mu.Unlock()
+	}
+
+	var out []string
+	for _, conn := range conns {
+		if state, ok := readTrimmed(conn.statusPath); ok && state == "connected" {
+			out = append(out, conn.name)
+		}
+	}
+	cc.mu.Lock()
+	cc.lastDisplays = append([]string(nil), out...)
+	cc.displaysAt = now
+	cc.mu.Unlock()
+	return out
+}
+
 // Collect reads every sysfs attribute this package knows about for one card.
 //
 // Every read is best-effort: a missing attribute leaves its field zeroed rather
@@ -816,30 +1315,106 @@ func (c *SysfsCollector) resolveBDF(bdf string) (string, bool) {
 // holds the device -- the normal case -- but callers polling a genuinely idle
 // card should gate on PM.Suspended().
 func (c *SysfsCollector) Collect(bdf string) *SysfsStats {
-	resolved, ok := c.resolveBDF(bdf)
+	cc, resolved, ok := c.resolveBDFCached(bdf)
 	if !ok {
 		return &SysfsStats{TempByLabel: map[string]TempSensor{}}
+	}
+
+	cc.mu.Lock()
+	driver := cc.driver
+	cc.mu.Unlock()
+	if driver == "" {
+		if d := c.readDriver(resolved); d != "" {
+			driver = d
+			cc.mu.Lock()
+			cc.driver = d
+			cc.mu.Unlock()
+		}
 	}
 
 	now := c.now()
 	stats := &SysfsStats{
 		Available:   true,
 		TempByLabel: map[string]TempSensor{},
-		Driver:      c.readDriver(resolved),
+		Driver:      driver,
 		PM:          c.readRuntimePM(resolved),
-		Displays:    c.readDisplays(resolved),
-		Pcie:        c.resolvePcieLink(resolved),
-		GTs:         c.readGTs(resolved, now),
+		Displays:    c.readDisplaysCached(cc, resolved, now),
+		Pcie:        c.readPcieCached(cc, resolved),
+		GTs:         c.readGTsCached(cc, resolved, now),
 	}
 
-	if hwmon, ok := c.hwmonDir(resolved); ok {
-		temps, byLabel := readTemps(hwmon)
-		stats.Temps = temps
-		if byLabel != nil {
+	cc.mu.Lock()
+	hwLoaded := cc.hwmonLoaded
+	hwmon := cc.hwmon
+	tempsMeta := cc.temps
+	energyCardPath := cc.energyCardPath
+	energyPkgPath := cc.energyPkgPath
+	powerCapPath := cc.powerCapPath
+	powerCritW := cc.powerCritW
+	powerCapInterval := cc.powerCapInterval
+	cc.mu.Unlock()
+
+	if !hwLoaded {
+		if dir, found := c.hwmonDir(resolved); found {
+			var hasCoreAndMem bool
+			hwmon = dir
+			tempsMeta, hasCoreAndMem, energyCardPath, energyPkgPath, powerCapPath, powerCritW, powerCapInterval = discoverHwmonMeta(dir)
+			cc.mu.Lock()
+			cc.hwmon = dir
+			cc.temps = tempsMeta
+			cc.hasCoreAndMemTemps = hasCoreAndMem
+			cc.energyCardPath = energyCardPath
+			cc.energyPkgPath = energyPkgPath
+			cc.powerCapPath = powerCapPath
+			cc.powerCritW = powerCritW
+			cc.powerCapInterval = powerCapInterval
+			cc.hwmonLoaded = true
+			cc.mu.Unlock()
+		}
+	}
+
+	if hwmon != "" {
+		if len(tempsMeta) > 0 {
+			sensors := make([]TempSensor, 0, len(tempsMeta))
+			byLabel := make(map[string]TempSensor, len(tempsMeta))
+			for _, m := range tempsMeta {
+				value, ok := readFloatFile(m.inputPath)
+				if !ok {
+					continue
+				}
+				s := TempSensor{
+					Index:      m.index,
+					Label:      m.label,
+					ValueC:     value / 1000.0,
+					CritC:      m.critC,
+					EmergencyC: m.emergencyC,
+					MaxC:       m.maxC,
+				}
+				sensors = append(sensors, s)
+				byLabel[s.Label] = s
+			}
+			stats.Temps = sensors
 			stats.TempByLabel = byLabel
 		}
-		stats.PowerLimits = readPowerLimits(hwmon)
-		stats.Energy = readEnergyDomains(hwmon)
+		if powerCapPath != "" {
+			if v, ok := readFloatFile(powerCapPath); ok {
+				stats.PowerLimits = PowerLimits{
+					CapW:        v / 1e6,
+					CritW:       powerCritW,
+					CapInterval: powerCapInterval,
+				}
+			}
+		}
+		if energyCardPath != "" {
+			if raw, ok := readFloatFile(energyCardPath); ok {
+				stats.Energy.CardJ = raw / 1e6
+			}
+		}
+		if energyPkgPath != "" {
+			if raw, ok := readFloatFile(energyPkgPath); ok {
+				stats.Energy.PkgJ = raw / 1e6
+			}
+		}
 		stats.CardPower = c.deriveWatts("card", resolved, stats.Energy.CardJ,
 			stats.PowerLimits.CritW, stats.PowerLimits.CapW, now)
 		stats.PkgPower = c.deriveWatts("pkg", resolved, stats.Energy.PkgJ,
@@ -920,7 +1495,7 @@ func (c *SysfsCollector) DrmDevice(bdf string) string {
 // the PM core from host memory, so unlike every other read here it never
 // resumes a suspended card; it is what the idle gate decides on.
 func (c *SysfsCollector) RuntimePMFor(bdf string) RuntimePM {
-	resolved, ok := c.resolveBDF(bdf)
+	_, resolved, ok := c.resolveBDFCached(bdf)
 	if !ok {
 		return RuntimePM{}
 	}
@@ -930,9 +1505,16 @@ func (c *SysfsCollector) RuntimePMFor(bdf string) RuntimePM {
 // DrmNodes lists the card's device node names ("card1", "renderD128"). Reading
 // a directory listing does not touch the device.
 func (c *SysfsCollector) DrmNodes(bdf string) []string {
-	resolved, ok := c.resolveBDF(bdf)
+	cc, resolved, ok := c.resolveBDFCached(bdf)
 	if !ok {
 		return nil
+	}
+	cc.mu.Lock()
+	loaded := cc.drmNodesLoaded
+	nodes := cc.drmNodes
+	cc.mu.Unlock()
+	if loaded {
+		return append([]string(nil), nodes...)
 	}
 	entries, err := os.ReadDir(c.devicePath(resolved, "drm"))
 	if err != nil {
@@ -945,5 +1527,9 @@ func (c *SysfsCollector) DrmNodes(bdf string) []string {
 			out = append(out, name)
 		}
 	}
+	cc.mu.Lock()
+	cc.drmNodes = append([]string(nil), out...)
+	cc.drmNodesLoaded = true
+	cc.mu.Unlock()
 	return out
 }

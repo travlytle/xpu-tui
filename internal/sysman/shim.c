@@ -131,31 +131,57 @@ int sm_init(void) {
 			c = SM_MAX;
 			if (!f_zesDeviceEnumTemperatureSensors(d->dev, &c, d->temp)) {
 				if (c > SM_MAX) c = SM_MAX;
-				d->ntemp = (int)c;
-				for (int k = 0; k < d->ntemp; k++) {
+				int kept = 0;
+				for (uint32_t k = 0; k < c; k++) {
 					zes_temp_properties_t tp = {.stype = ZES_STRUCTURE_TYPE_TEMP_PROPERTIES};
-					d->temp_type[k] = f_zesTemperatureGetProperties(d->temp[k], &tp) ? -1 : (int)tp.type;
+					if (f_zesTemperatureGetProperties(d->temp[k], &tp)) continue;
+					/* Keep only the sensors callers map (GPU, memory, VR); skip
+					 * GLOBAL and other unused sensors to avoid wasted PMT reads. */
+					if (tp.type != ZES_TEMP_SENSORS_GPU &&
+					    tp.type != ZES_TEMP_SENSORS_MEMORY &&
+					    tp.type != ZES_TEMP_SENSORS_VOLTAGE_REGULATOR) {
+						continue;
+					}
+					d->temp[kept] = d->temp[k];
+					d->temp_type[kept] = (int)tp.type;
+					kept++;
 				}
+				d->ntemp = kept;
 			}
 			c = SM_MAX;
 			if (!f_zesDeviceEnumPowerDomains(d->dev, &c, d->power)) {
 				if (c > SM_MAX) c = SM_MAX;
-				d->npower = (int)c;
-				for (int k = 0; k < d->npower; k++) {
+				/* Prefer CARD power; fall back to PACKAGE. Drop other domains
+				 * (memory/GPU/stack) whose counters are never consumed. */
+				int card_idx = -1, pkg_idx = -1;
+				for (uint32_t k = 0; k < c; k++) {
 					zes_power_ext_properties_t ext = {.stype = ZES_STRUCTURE_TYPE_POWER_EXT_PROPERTIES};
 					zes_power_properties_t pr = {.stype = ZES_STRUCTURE_TYPE_POWER_PROPERTIES, .pNext = &ext};
-					d->power_domain[k] = f_zesPowerGetProperties(d->power[k], &pr) ? 0 : (int)ext.domain;
+					if (f_zesPowerGetProperties(d->power[k], &pr)) continue;
+					if (ext.domain == ZES_POWER_DOMAIN_CARD && card_idx < 0) card_idx = (int)k;
+					if (ext.domain == ZES_POWER_DOMAIN_PACKAGE && pkg_idx < 0) pkg_idx = (int)k;
+				}
+				int pick = card_idx >= 0 ? card_idx : pkg_idx;
+				if (pick >= 0) {
+					d->power[0] = d->power[pick];
+					d->power_domain[0] = card_idx >= 0 ? (int)ZES_POWER_DOMAIN_CARD : (int)ZES_POWER_DOMAIN_PACKAGE;
+					d->npower = 1;
 				}
 			}
 			c = SM_MAX;
 			if (!f_zesDeviceEnumFrequencyDomains(d->dev, &c, d->freq)) {
 				if (c > SM_MAX) c = SM_MAX;
-				d->nfreq = (int)c;
-				for (int k = 0; k < d->nfreq; k++) {
+				int kept = 0;
+				for (uint32_t k = 0; k < c; k++) {
 					zes_freq_properties_t fp = {.stype = ZES_STRUCTURE_TYPE_FREQ_PROPERTIES};
-					d->freq_type[k] = f_zesFrequencyGetProperties(d->freq[k], &fp) ? -1 : (int)fp.type;
-					if (d->freq_type[k] == ZES_FREQ_DOMAIN_GPU) d->info.freq_max_mhz = fp.max;
+					if (f_zesFrequencyGetProperties(d->freq[k], &fp)) continue;
+					if (fp.type == ZES_FREQ_DOMAIN_GPU) d->info.freq_max_mhz = fp.max;
+					if (fp.type != ZES_FREQ_DOMAIN_GPU && fp.type != ZES_FREQ_DOMAIN_MEDIA) continue;
+					d->freq[kept] = d->freq[k];
+					d->freq_type[kept] = (int)fp.type;
+					kept++;
 				}
+				d->nfreq = kept;
 			}
 			count++;
 		}
@@ -171,53 +197,76 @@ int sm_device_info(int i, sm_info *out) {
 }
 
 int sm_device_sample(int i, sm_sample *out) {
+	return sm_device_sample_groups(i, SM_GROUP_ALL, out);
+}
+
+int sm_device_sample_groups(int i, unsigned groups, sm_sample *out) {
 	if (i < 0 || i >= ndevs) return -1;
 	sm_dev *d = &devs[i];
 	int got = 0;
 	memset(out, 0, sizeof *out);
 
-	for (int k = 0; k < d->nmem; k++) {
-		zes_mem_state_t st = {.stype = ZES_STRUCTURE_TYPE_MEM_STATE};
-		if (!f_zesMemoryGetState(d->mem[k], &st)) {
-			out->have_mem = 1; out->mem_size += st.size; out->mem_free += st.free; got = 1;
-		}
-		zes_mem_bandwidth_t bw = {0};
-		if (!f_zesMemoryGetBandwidth(d->mem[k], &bw)) {
-			out->have_bw = 1; out->bw_read += bw.readCounter; out->bw_write += bw.writeCounter;
-			out->bw_max += bw.maxBandwidth; out->bw_ts = bw.timestamp; got = 1;
-		}
-	}
-	for (int k = 0; k < d->ntemp && out->ntemp < SM_MAX; k++) {
-		double c;
-		if (d->temp_type[k] >= 0 && !f_zesTemperatureGetState(d->temp[k], &c)) {
-			out->temp[out->ntemp].type = d->temp_type[k];
-			out->temp[out->ntemp++].c = c; got = 1;
-		}
-	}
-	for (int k = 0; k < d->npower && out->npower < SM_MAX; k++) {
-		zes_power_energy_counter_t e = {0};
-		if (!f_zesPowerGetEnergyCounter(d->power[k], &e)) {
-			out->power[out->npower].domain = d->power_domain[k];
-			out->power[out->npower].energy_uj = e.energy;
-			out->power[out->npower++].ts_us = e.timestamp; got = 1;
+	if (groups & (SM_GROUP_MEM | SM_GROUP_BW)) {
+		for (int k = 0; k < d->nmem; k++) {
+			if (groups & SM_GROUP_MEM) {
+				zes_mem_state_t st = {.stype = ZES_STRUCTURE_TYPE_MEM_STATE};
+				if (!f_zesMemoryGetState(d->mem[k], &st)) {
+					out->have_mem = 1; out->mem_size += st.size; out->mem_free += st.free; got = 1;
+				}
+			}
+			if (groups & SM_GROUP_BW) {
+				zes_mem_bandwidth_t bw = {0};
+				if (!f_zesMemoryGetBandwidth(d->mem[k], &bw)) {
+					out->have_bw = 1; out->bw_read += bw.readCounter; out->bw_write += bw.writeCounter;
+					out->bw_max += bw.maxBandwidth; out->bw_ts = bw.timestamp; got = 1;
+				}
+			}
 		}
 	}
-	for (int k = 0; k < d->nfreq && out->nfreq < SM_MAX; k++) {
-		zes_freq_state_t s = {.stype = ZES_STRUCTURE_TYPE_FREQ_STATE};
-		if (d->freq_type[k] >= 0 && !f_zesFrequencyGetState(d->freq[k], &s)) {
-			out->freq[out->nfreq].type = d->freq_type[k];
-			out->freq[out->nfreq].actual = s.actual;
-			out->freq[out->nfreq++].request = s.request; got = 1;
+	if (groups & (SM_GROUP_TEMP | SM_GROUP_VR_TEMP)) {
+		for (int k = 0; k < d->ntemp && out->ntemp < SM_MAX; k++) {
+			int is_vr = (d->temp_type[k] == (int)ZES_TEMP_SENSORS_VOLTAGE_REGULATOR);
+			if (is_vr && !(groups & SM_GROUP_VR_TEMP)) continue;
+			if (!is_vr && !(groups & SM_GROUP_TEMP)) continue;
+			double c;
+			if (d->temp_type[k] >= 0 && !f_zesTemperatureGetState(d->temp[k], &c)) {
+				out->temp[out->ntemp].type = d->temp_type[k];
+				out->temp[out->ntemp++].c = c; got = 1;
+			}
 		}
 	}
-	zes_pci_stats_t ps = {0};
-	if (!f_zesDevicePciGetStats(d->dev, &ps)) {
-		out->have_pci = 1; out->pci_rx = ps.rxCounter; out->pci_tx = ps.txCounter;
-		out->pci_ts = ps.timestamp; got = 1;
+	if (groups & SM_GROUP_POWER) {
+		for (int k = 0; k < d->npower && out->npower < SM_MAX; k++) {
+			zes_power_energy_counter_t e = {0};
+			if (!f_zesPowerGetEnergyCounter(d->power[k], &e)) {
+				out->power[out->npower].domain = d->power_domain[k];
+				out->power[out->npower].energy_uj = e.energy;
+				out->power[out->npower++].ts_us = e.timestamp; got = 1;
+			}
+		}
 	}
-	zes_device_state_t ds = {.stype = ZES_STRUCTURE_TYPE_DEVICE_STATE};
-	if (!f_zesDeviceGetState(d->dev, &ds)) {
-		out->have_state = 1; out->reset_reasons = ds.reset; out->repaired = (int)ds.repaired; got = 1;
+	if (groups & SM_GROUP_FREQ) {
+		for (int k = 0; k < d->nfreq && out->nfreq < SM_MAX; k++) {
+			zes_freq_state_t s = {.stype = ZES_STRUCTURE_TYPE_FREQ_STATE};
+			if (d->freq_type[k] >= 0 && !f_zesFrequencyGetState(d->freq[k], &s)) {
+				out->freq[out->nfreq].type = d->freq_type[k];
+				out->freq[out->nfreq].actual = s.actual;
+				out->freq[out->nfreq++].request = s.request; got = 1;
+			}
+		}
+	}
+	if (groups & SM_GROUP_PCI) {
+		zes_pci_stats_t ps = {0};
+		if (!f_zesDevicePciGetStats(d->dev, &ps)) {
+			out->have_pci = 1; out->pci_rx = ps.rxCounter; out->pci_tx = ps.txCounter;
+			out->pci_ts = ps.timestamp; got = 1;
+		}
+	}
+	if (groups & SM_GROUP_STATE) {
+		zes_device_state_t ds = {.stype = ZES_STRUCTURE_TYPE_DEVICE_STATE};
+		if (!f_zesDeviceGetState(d->dev, &ds)) {
+			out->have_state = 1; out->reset_reasons = ds.reset; out->repaired = (int)ds.repaired; got = 1;
+		}
 	}
 	return got ? 0 : 1;
 }

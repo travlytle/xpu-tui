@@ -225,6 +225,23 @@ func TestApplySysfsFallbacksLeavesXeAlone(t *testing.T) {
 	}
 }
 
+func TestApplySysfsFallbacksFillsMemoryTemp(t *testing.T) {
+	stats := &GPUStats{
+		Sysfs: &SysfsStats{
+			Available: true,
+			Driver:    "xe",
+			TempByLabel: map[string]TempSensor{
+				"pkg":  {Label: "pkg", ValueC: 45},
+				"vram": {Label: "vram", ValueC: 52},
+			},
+		},
+	}
+	applySysfsFallbacks(stats)
+	if stats.CoreTempC != 45 || stats.MemoryTempC != 52 {
+		t.Errorf("temps = core %.0f mem %.0f, want 45 / 52 from hwmon", stats.CoreTempC, stats.MemoryTempC)
+	}
+}
+
 // If i915 ever does report memory, believe it.
 func TestApplySysfsFallbacksTrustsRealI915Memory(t *testing.T) {
 	stats := &GPUStats{

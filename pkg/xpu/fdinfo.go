@@ -1,7 +1,6 @@
 package xpu
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // DrmEngines are the xe engine classes, in the order they are worth reading.
@@ -112,6 +113,13 @@ type fdinfoSample struct {
 	at      time.Time
 }
 
+type procMeta struct {
+	modTime int64
+	command string
+	model   string
+	port    string
+}
+
 // FdinfoCollector reads per-client DRM counters from /proc.
 //
 // It must be reused across polls: engine utilization is a delta of two
@@ -128,8 +136,9 @@ type FdinfoCollector struct {
 	// privileged reports whether every process's fds can be read.
 	privileged bool
 
-	mu   sync.Mutex
-	last map[string]fdinfoSample // keyed by BDF
+	mu        sync.Mutex
+	last      map[string]fdinfoSample // keyed by BDF
+	procCache map[int]procMeta        // cached comm/model/port for active DRM clients
 }
 
 func NewFdinfoCollector() *FdinfoCollector {
@@ -139,6 +148,7 @@ func NewFdinfoCollector() *FdinfoCollector {
 		selfPID:    os.Getpid(),
 		privileged: os.Geteuid() == 0,
 		last:       make(map[string]fdinfoSample),
+		procCache:  make(map[int]procMeta),
 	}
 }
 
@@ -186,17 +196,26 @@ func parseCount(v string) uint64 {
 // alone to suspend has its fds passed over. The node is known from the fd's
 // link target, which is free to read.
 func drmFdPaths(pidDir string, skip map[string]bool) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(pidDir, "fd"))
+	fdDir := pidDir + "/fd"
+	f, err := os.Open(fdDir)
+	if err != nil {
+		return nil, err
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, e := range entries {
-		target, err := os.Readlink(filepath.Join(pidDir, "fd", e.Name()))
-		if err != nil || !strings.HasPrefix(target, "/dev/dri/") || skip[filepath.Base(target)] {
+	for _, name := range names {
+		target, err := os.Readlink(fdDir + "/" + name)
+		if err != nil || !strings.HasPrefix(target, "/dev/dri/") {
 			continue
 		}
-		out = append(out, filepath.Join(pidDir, "fdinfo", e.Name()))
+		if len(skip) > 0 && skip[target[len("/dev/dri/"):]] {
+			continue
+		}
+		out = append(out, pidDir+"/fdinfo/"+name)
 	}
 	return out, nil
 }
@@ -211,18 +230,48 @@ type clientInfo struct {
 	engines map[string]engineCounters
 }
 
-// readClient parses one fdinfo file.
+// readClient parses one fdinfo file using a single stack-buffered read in the
+// common case (<4 KiB), avoiding per-fd bufio.Scanner heap allocations.
 func readClient(path string) (clientInfo, bool) {
-	f, err := os.Open(path)
+	var fd int
+	var err error
+	for {
+		fd, err = unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != unix.EINTR {
+			break
+		}
+	}
 	if err != nil {
 		return clientInfo{}, false
 	}
-	defer f.Close()
+	var buf [4096]byte
+	var n int
+	for {
+		n, err = unix.Read(fd, buf[:])
+		if err != unix.EINTR {
+			break
+		}
+	}
+	_ = unix.Close(fd)
+	if err != nil {
+		return clientInfo{}, false
+	}
+	var content string
+	if n == len(buf) {
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return clientInfo{}, false
+		}
+		content = string(data)
+	} else {
+		content = string(buf[:n])
+	}
 
 	info := clientInfo{engines: make(map[string]engineCounters, len(DrmEngines))}
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		key, value, ok := strings.Cut(scanner.Text(), ":")
+	for len(content) > 0 {
+		var line string
+		line, content, _ = strings.Cut(content, "\n")
+		key, value, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
 		}
@@ -270,10 +319,6 @@ func readClient(path string) (clientInfo, bool) {
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		// A partially read client would under-report its VRAM with no sign.
-		return clientInfo{}, false
-	}
 	return info, info.bdf != ""
 }
 
@@ -303,10 +348,57 @@ func (c *FdinfoCollector) Collect() (stats map[string]*FdinfoStats, complete boo
 	return c.CollectExcluding(nil)
 }
 
+// parsePID parses an all-ASCII-digit /proc directory name without allocating.
+func parsePID(name string) (int, bool) {
+	if len(name) == 0 || name[0] < '0' || name[0] > '9' {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
+func (c *FdinfoCollector) cachedProcMeta(pid int, pidDir string) procMeta {
+	var modTime int64
+	if fi, err := os.Stat(pidDir); err == nil {
+		modTime = fi.ModTime().UnixNano()
+	}
+	c.mu.Lock()
+	cached, ok := c.procCache[pid]
+	c.mu.Unlock()
+	if ok && cached.modTime == modTime && modTime != 0 {
+		return cached
+	}
+	cmd := readProcComm(pidDir)
+	model, port := "", ""
+	if !isOwnHelper(cmd) {
+		model, port = serverIdentity(c.procRoot, pidDir)
+	}
+	meta := procMeta{modTime: modTime, command: cmd, model: model, port: port}
+	c.mu.Lock()
+	if c.procCache == nil {
+		c.procCache = make(map[int]procMeta)
+	}
+	c.procCache[pid] = meta
+	c.mu.Unlock()
+	return meta
+}
+
 // CollectExcluding is Collect without reading the clients of the named device
 // nodes; see drmFdPaths.
 func (c *FdinfoCollector) CollectExcluding(skip map[string]bool) (stats map[string]*FdinfoStats, complete bool) {
-	procs, err := filepath.Glob(filepath.Join(c.procRoot, "[0-9]*"))
+	pf, err := os.Open(c.procRoot)
+	if err != nil {
+		return nil, false
+	}
+	procNames, err := pf.Readdirnames(-1)
+	_ = pf.Close()
 	if err != nil {
 		return nil, false
 	}
@@ -326,25 +418,28 @@ func (c *FdinfoCollector) CollectExcluding(skip map[string]bool) (stats map[stri
 	// twice. Keyed by card too: ids are only unique within a driver instance.
 	counted := make(map[[2]string]bool)
 	perCard := make(map[string]map[string]engineCounters)
+	seenDRM := make(map[int]struct{})
 
-	for _, pidDir := range procs {
-		pid, err := strconv.Atoi(filepath.Base(pidDir))
-		if err != nil || pid == c.selfPID {
+	for _, name := range procNames {
+		pid, ok := parsePID(name)
+		if !ok || pid == c.selfPID {
 			continue
 		}
+		pidDir := c.procRoot + "/" + name
 		paths, err := drmFdPaths(pidDir, skip)
 		if err != nil || len(paths) == 0 {
 			continue
 		}
-		command := readProcComm(pidDir)
-		if isOwnHelper(command) {
+		seenDRM[pid] = struct{}{}
+		meta := c.cachedProcMeta(pid, pidDir)
+		if isOwnHelper(meta.command) {
 			// The collector's own xpu-smi invocations open a DRM client on every
 			// card for the length of the call. Counting them made the tool
 			// report itself: each carries ~184 MiB of host memory and appears as
 			// a workload on both cards.
 			continue
 		}
-		model, port := serverIdentity(c.procRoot, pidDir)
+		command, model, port := meta.command, meta.model, meta.port
 
 		for _, path := range paths {
 			client, ok := readClient(path)
@@ -397,6 +492,15 @@ func (c *FdinfoCollector) CollectExcluding(skip map[string]bool) (stats map[stri
 			}
 		}
 	}
+
+	// Prune exited or non-DRM PIDs from the metadata cache.
+	c.mu.Lock()
+	for pid := range c.procCache {
+		if _, alive := seenDRM[pid]; !alive {
+			delete(c.procCache, pid)
+		}
+	}
+	c.mu.Unlock()
 
 	now := c.now()
 	result := make(map[string]*FdinfoStats, len(perCard))

@@ -38,6 +38,17 @@ typedef struct {
 	int have_state; unsigned reset_reasons; int repaired; /* zes_reset_reason_flags_t, zes_repair_status_t */
 } sm_sample;
 
+/* Bitmask of telemetry groups to read in sm_device_sample_groups. */
+#define SM_GROUP_MEM     (1u << 0)
+#define SM_GROUP_BW      (1u << 1)
+#define SM_GROUP_TEMP    (1u << 2) /* GPU and memory temperatures */
+#define SM_GROUP_VR_TEMP (1u << 3) /* voltage regulator temperature */
+#define SM_GROUP_POWER   (1u << 4)
+#define SM_GROUP_FREQ    (1u << 5)
+#define SM_GROUP_PCI     (1u << 6)
+#define SM_GROUP_STATE   (1u << 7)
+#define SM_GROUP_ALL     0xFFu
+
 /* Returns the device count, or a negative code: -1000 if libze_loader cannot
  * be loaded, -(ze_result_t) if Sysman cannot be initialised. */
 int sm_init(void);
@@ -45,5 +56,6 @@ int sm_device_count(void);
 int sm_device_info(int i, sm_info *out);
 /* 0 on success; nonzero if not a single reading could be taken. */
 int sm_device_sample(int i, sm_sample *out);
+int sm_device_sample_groups(int i, unsigned groups, sm_sample *out);
 
 #endif

@@ -71,10 +71,15 @@ type Exporter struct {
 type sysFanRPMKey struct{ key, label string }
 type sysFanDutyKey struct{ key, label, control string }
 
+// DefaultInterval is the exporter's poll cadence when none is configured.
+// Ten seconds stays fresher than Prometheus's standard 15 s scrape interval
+// without spending CPU polling at 1 Hz when scrapes only read every 10-15 s.
+const DefaultInterval = 10 * time.Second
+
 // New builds an Exporter and registers its metrics with reg.
 func New(col xpu.Collector, interval time.Duration, reg prometheus.Registerer) *Exporter {
 	if interval <= 0 {
-		interval = time.Second
+		interval = DefaultInterval
 	}
 	const ns = "xpu"
 	labels := []string{"device"}
@@ -311,7 +316,11 @@ func (e *Exporter) poll(ctx context.Context) {
 	// collection would freeze every future poll behind it -- the exporter
 	// would keep serving whatever the gauges last held, forever, with nothing
 	// to say it had stopped updating.
-	pollCtx, cancel := context.WithTimeout(ctx, e.interval*4)
+	pollTimeout := e.interval * 4
+	if pollTimeout > 30*time.Second {
+		pollTimeout = 30 * time.Second
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
 	type result struct {
 		stats map[int]*xpu.GPUStats
@@ -331,7 +340,7 @@ func (e *Exporter) poll(ctx context.Context) {
 			log.Printf("poll: %v", r.err)
 		}
 	case <-pollCtx.Done():
-		log.Printf("poll: collection still running after %s", e.interval*4)
+		log.Printf("poll: collection still running after %s", pollTimeout)
 		for _, id := range ids {
 			e.up.WithLabelValues(deviceLabel(byID[id].GPUNumber())).Set(0)
 		}

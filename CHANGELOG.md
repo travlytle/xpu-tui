@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Performance & exporter defaults: reduced `xpu-exporter` CPU usage by ~20× (from ~6% to ~0.3% on a 3-GPU host) and cut per-poll collector CPU roughly in half for `xpu-tui`.
+- Exporter cadence: changed `xpu-exporter` default `--interval` and systemd unit (`packaging/xpu-exporter@.service`) from `1s` to `10s`, matching standard Prometheus/Grafana scrape intervals, and capped per-poll timeouts at `30s`.
+- Level Zero Sysman: dropped unused temperature, power, and frequency handles at init, added group-masked sampling (`SampleGroups`) so discovery reads memory state only, and skipped redundant Sysman temperature/PCIe calls when `hwmon` or IIO PMUs already supply them.
+- Sysfs, `/proc` fdinfo, and fans: cached static per-card sysfs paths, sensor thresholds, GT frequency constants, PCIe bridge ancestry, DRM nodes, and hwmon fan headers; gated throttle reason reads behind `status == 1`; rate-limited display connector status checks to `10s`; switched small sysfs and fdinfo reads to stack-buffered syscalls; and cached active DRM client PID metadata with dead-PID pruning.
+
 ## 0.3.0
 
 - Renamed the project, Go module (`github.com/travlytle/xpu-tui`), CLI binary (`xpu-tui`), Debian package (`xpu-tui`), and shell completions from `xpu-smi-tui`, reflecting that telemetry comes directly from Level Zero Sysman, sysfs, and fdinfo without `xpu-smi`.

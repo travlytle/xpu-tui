@@ -78,6 +78,21 @@ func eccName(state int) string {
 	return "N/A"
 }
 
+// GroupMask selects which telemetry groups SampleGroups reads from Sysman.
+type GroupMask uint32
+
+const (
+	GroupMem    GroupMask = 1 << 0
+	GroupBW     GroupMask = 1 << 1
+	GroupTemp   GroupMask = 1 << 2 // GPU and memory temperatures
+	GroupVRTemp GroupMask = 1 << 3 // voltage regulator temperature
+	GroupPower  GroupMask = 1 << 4
+	GroupFreq   GroupMask = 1 << 5
+	GroupPCI    GroupMask = 1 << 6
+	GroupState  GroupMask = 1 << 7
+	GroupAll    GroupMask = 0xFF
+)
+
 // Temperature sensor types (zes_temp_sensors_t).
 const (
 	TempGlobal           = 0

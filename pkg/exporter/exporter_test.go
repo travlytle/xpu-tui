@@ -737,8 +737,8 @@ func TestExporterReconcilesSystemFansWithoutResetRace(t *testing.T) {
 		},
 	}
 	e := New(col, 0, reg)
-	if e.interval != time.Second {
-		t.Fatalf("interval = %s, want default 1s", e.interval)
+	if e.interval != DefaultInterval {
+		t.Fatalf("interval = %s, want default %s", e.interval, DefaultInterval)
 	}
 
 	e.pollSystemFans()

@@ -580,3 +580,59 @@ func TestPowerLimitsPackageOnly(t *testing.T) {
 		t.Errorf("card domain should win, got %+v", p)
 	}
 }
+
+func TestSysfsCacheTracksDynamicChangesAndRefresh(t *testing.T) {
+	fc := newFakeCard(t)
+	c := NewSysfsCollector(fc.root)
+	clock := time.Unix(1000, 0)
+	c.now = func() time.Time { return clock }
+
+	st1 := c.Collect(fc.bdf)
+	if !c.HasCoreAndMemoryTemps(fc.bdf) {
+		t.Fatal("HasCoreAndMemoryTemps = false, want true when pkg and vram exist")
+	}
+	if len(st1.Displays) != 1 || st1.Displays[0] != "DP-7" {
+		t.Fatalf("initial Displays = %v, want [DP-7]", st1.Displays)
+	}
+
+	// Mutate dynamic files: temperature, frequency, power cap, throttle status, and display.
+	clock = clock.Add(time.Second)
+	write(t, filepath.Join(fc.hwmon, "temp2_input"), "71000")
+	write(t, filepath.Join(fc.hwmon, "power1_cap"), "200000000")
+	write(t, filepath.Join(fc.devDir, "tile0", "gt0", "freq0", "cur_freq"), "2400")
+	thr := filepath.Join(fc.devDir, "tile0", "gt0", "freq0", "throttle")
+	write(t, filepath.Join(thr, "status"), "1")
+	write(t, filepath.Join(thr, "reason_thermal"), "1")
+	write(t, filepath.Join(thr, "reasons"), "thermal")
+	write(t, filepath.Join(fc.devDir, "drm", "card1", "card1-DP-7", "status"), "disconnected")
+
+	st2 := c.Collect(fc.bdf)
+	if pkg, _ := st2.Temp("pkg"); pkg.ValueC != 71 || pkg.CritC != 100 {
+		t.Errorf("cached temp update = %+v, want ValueC=71 CritC=100", pkg)
+	}
+	if st2.PowerLimits.CapW != 200 || st2.PowerLimits.CritW != 550 {
+		t.Errorf("cached power limits = %+v, want CapW=200 CritW=550", st2.PowerLimits)
+	}
+	if st2.GTs[0].Freq.CurMHz != 2400 || st2.GTs[0].Freq.Rp0MHz != 2800 {
+		t.Errorf("cached gt0 freq = %+v, want Cur=2400 Rp0=2800", st2.GTs[0].Freq)
+	}
+	if !st2.GTs[0].Throttle.Status || !st2.GTs[0].Throttle.Thermal || st2.GTs[0].Throttle.Reasons != "thermal" {
+		t.Errorf("throttle toggle on = %+v", st2.GTs[0].Throttle)
+	}
+	// Within displayRefreshInterval, displays stay cached.
+	if len(st2.Displays) != 1 {
+		t.Errorf("Displays refreshed early: %v", st2.Displays)
+	}
+
+	// Clearing throttle status returns none without stale reasons; advancing past
+	// displayRefreshInterval picks up the disconnected display.
+	clock = clock.Add(displayRefreshInterval)
+	write(t, filepath.Join(thr, "status"), "0")
+	st3 := c.Collect(fc.bdf)
+	if st3.GTs[0].Throttle.Status || st3.GTs[0].Throttle.Thermal || st3.GTs[0].Throttle.Reasons != "none" {
+		t.Errorf("throttle toggle off = %+v, want clear", st3.GTs[0].Throttle)
+	}
+	if len(st3.Displays) != 0 {
+		t.Errorf("Displays after refresh interval = %v, want empty", st3.Displays)
+	}
+}

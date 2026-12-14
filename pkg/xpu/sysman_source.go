@@ -35,8 +35,9 @@ func newSysmanSource() (*sysmanSource, error) {
 		s.index[d.BDF] = d.Index
 		s.integrated[d.BDF] = d.Integrated
 		// A baseline now, so the first real poll already has a window to take
-		// rates over instead of showing a blank tick.
-		if smp, err := sm.Sample(d.Index); err == nil {
+		// rates over instead of showing a blank tick. Only cumulative counter
+		// groups need a baseline.
+		if smp, err := sm.SampleGroups(d.Index, sysman.GroupBW|sysman.GroupPower|sysman.GroupPCI); err == nil {
 			s.prev[d.BDF] = sysmanPrev{s: smp, at: now}
 		}
 	}
@@ -46,11 +47,15 @@ func newSysmanSource() (*sysmanSource, error) {
 // stats reads one card. deviceIndex is the caller's own numbering (xpu-smi's),
 // carried through unchanged.
 func (s *sysmanSource) stats(bdf string, deviceIndex int, now time.Time) (*GPUStats, error) {
+	return s.statsGroups(bdf, deviceIndex, now, sysman.GroupAll)
+}
+
+func (s *sysmanSource) statsGroups(bdf string, deviceIndex int, now time.Time, groups sysman.GroupMask) (*GPUStats, error) {
 	idx, ok := s.index[bdf]
 	if !ok {
 		return nil, fmt.Errorf("sysman: no device at %s", bdf)
 	}
-	cur, err := s.sm.Sample(idx)
+	cur, err := s.sm.SampleGroups(idx, groups)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +190,12 @@ type telemetrySource interface {
 	discover(sysfs *SysfsCollector, hold func(bdf string) bool, cache map[string]DeviceInfo) []DeviceInfo
 }
 
+// groupedTelemetrySource is an optional extension allowing LiveCollector to
+// skip Sysman groups already satisfied by faster sources (hwmon, IIO PMUs).
+type groupedTelemetrySource interface {
+	statsGroups(bdf string, deviceIndex int, now time.Time, groups sysman.GroupMask) (*GPUStats, error)
+}
+
 // discover builds the device list from Sysman and sysfs alone, so nothing
 // needs `xpu-smi discovery`. DeviceID is Sysman's enumeration index; it is only
 // the handle callers pass back, and the number a person sees comes from
@@ -236,9 +247,11 @@ func (s *sysmanSource) discover(sysfs *SysfsCollector, hold func(bdf string) boo
 			continue
 		}
 		info.PowerLimitW = sysfs.PowerCapW(d.BDF)
-		if smp, err := s.sm.Sample(d.Index); err == nil && smp.HaveMemory && !d.Integrated {
-			info.MemoryTotalMiB = float64(smp.MemSize) / mib
-			info.MemoryFreeMiB = float64(smp.MemFree) / mib
+		if !d.Integrated {
+			if smp, err := s.sm.SampleGroups(d.Index, sysman.GroupMem); err == nil && smp.HaveMemory {
+				info.MemoryTotalMiB = float64(smp.MemSize) / mib
+				info.MemoryFreeMiB = float64(smp.MemFree) / mib
+			}
 		}
 		out = append(out, info)
 	}

@@ -41,7 +41,7 @@ func version() string {
 
 func main() {
 	listen := flag.String("listen", ":9835", "address to serve /metrics on")
-	interval := flag.Duration("interval", time.Second, "how often to poll the GPUs")
+	interval := flag.Duration("interval", exporter.DefaultInterval, "how often to poll the GPUs")
 	idlePoll := flag.String("idle-poll", os.Getenv("XPU_IDLE_POLL"), "Seconds between samples of a runtime-suspended card, which is otherwise left alone because reading it wakes it and roughly doubles its draw: a number, 0 to never wake one, or off to always poll (default 30; also $XPU_IDLE_POLL)")
 	gpuOrder := flag.String("gpu-order", os.Getenv("XPU_GPU_ORDER"), "PCI addresses in the order the `device` label numbers GPUs, e.g. 03:00.0,04:00.0 (default: PCI address order)")
 	versionFlag := flag.Bool("version", false, "Print version and exit")

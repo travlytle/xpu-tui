@@ -68,11 +68,18 @@ func (s *Sysman) Devices() []Device { return append([]Device(nil), s.devices...)
 
 // Sample reads every supported group on one device.
 func (s *Sysman) Sample(index int) (Sample, error) {
+	return s.SampleGroups(index, GroupAll)
+}
+
+// SampleGroups reads only the requested telemetry groups on one device.
+// Callers that already read GPU/memory temperatures from hwmon or PCIe counters
+// from IIO PMUs can omit the redundant Sysman groups to avoid extra PMT reads.
+func (s *Sysman) SampleGroups(index int, groups GroupMask) (Sample, error) {
 	shimMu.Lock()
 	defer shimMu.Unlock()
 
 	var raw C.sm_sample
-	if rc := C.sm_device_sample(C.int(index), &raw); rc != 0 {
+	if rc := C.sm_device_sample_groups(C.int(index), C.uint(groups), &raw); rc != 0 {
 		return Sample{}, fmt.Errorf("sysman: no reading from device %d", index)
 	}
 	out := Sample{

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/travlytle/xpu-tui/internal/sysman"
 	"golang.org/x/sys/unix"
 )
 
@@ -47,6 +48,7 @@ type LiveCollector struct {
 
 	fanMu      sync.Mutex
 	fanSamples map[string][]float64
+	fanPaths   map[string]string // cached hwmon fan1_input path per BDF
 	sysfs      *SysfsCollector
 	fdinfo     *FdinfoCollector
 	iio        *IioCollector
@@ -86,6 +88,7 @@ func (c *LiveCollector) CollectSystemFans() []SystemFan {
 func NewLiveCollector() *LiveCollector {
 	return &LiveCollector{
 		fanSamples: make(map[string][]float64),
+		fanPaths:   make(map[string]string),
 		sysfs:      NewSysfsCollector(""),
 		fdinfo:     NewFdinfoCollector(),
 		iio:        NewIioCollector(),
@@ -237,7 +240,19 @@ func (c *LiveCollector) CollectStats(ctx context.Context, deviceIDs []int) (map[
 			}
 		}
 
-		stats, err := src.stats(bdf, id, now)
+		var stats *GPUStats
+		if gs, ok := src.(groupedTelemetrySource); ok {
+			groups := sysman.GroupAll
+			if c.sysfs.HasCoreAndMemoryTemps(bdf) {
+				groups &^= sysman.GroupTemp
+			}
+			if c.iio.Active(bdf) {
+				groups &^= sysman.GroupPCI
+			}
+			stats, err = gs.statsGroups(bdf, id, now, groups)
+		} else {
+			stats, err = src.stats(bdf, id, now)
+		}
 		done()
 		if err != nil {
 			// Surfaced, not swallowed: a card that drops out of the result
@@ -370,6 +385,11 @@ func applySysfsFallbacks(stats *GPUStats) {
 			stats.CoreTempC = t.ValueC
 		}
 	}
+	if stats.MemoryTempC <= 0 {
+		if t, ok := sys.Temp("vram"); ok && t.ValueC > 0 {
+			stats.MemoryTempC = t.ValueC
+		}
+	}
 	if sys.Driver == "i915" && stats.MemoryUsedMiB <= 0 {
 		stats.MemoryUsedUnavailable = true
 	}
@@ -419,17 +439,28 @@ func (c *LiveCollector) readFanRPM(pciBdf string) (filtered float64, raw float64
 	if cleanBdf == "" {
 		return 0, 0, false
 	}
-	patterns := []string{
-		"/sys/bus/pci/devices/" + cleanBdf + "/hwmon/hwmon*/fan1_input",
-		"/sys/bus/pci/devices/0000:" + strings.TrimPrefix(cleanBdf, "0000:") + "/hwmon/hwmon*/fan1_input",
-	}
-
-	var match string
-	for _, pat := range patterns {
-		matches, err := filepath.Glob(pat)
-		if err == nil && len(matches) > 0 {
-			match = matches[0]
-			break
+	c.fanMu.Lock()
+	match, cached := c.fanPaths[cleanBdf]
+	c.fanMu.Unlock()
+	if !cached {
+		patterns := []string{
+			"/sys/bus/pci/devices/" + cleanBdf + "/hwmon/hwmon*/fan1_input",
+			"/sys/bus/pci/devices/0000:" + strings.TrimPrefix(cleanBdf, "0000:") + "/hwmon/hwmon*/fan1_input",
+		}
+		for _, pat := range patterns {
+			matches, err := filepath.Glob(pat)
+			if err == nil && len(matches) > 0 {
+				match = matches[0]
+				break
+			}
+		}
+		if match != "" {
+			c.fanMu.Lock()
+			if c.fanPaths == nil {
+				c.fanPaths = make(map[string]string)
+			}
+			c.fanPaths[cleanBdf] = match
+			c.fanMu.Unlock()
 		}
 	}
 

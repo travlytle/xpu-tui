@@ -8,7 +8,7 @@ Wants=network-online.target
 # <user> must be in the render group.
 [Service]
 Type=simple
-ExecStart=/usr/bin/xpu-exporter --listen :9835 --interval 1s
+ExecStart=/usr/bin/xpu-exporter --listen :9835 --interval 10s
 Restart=on-failure
 RestartSec=5
 User=%i
