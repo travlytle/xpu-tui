@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Updated: bubbletea 2.4.1, x/ansi 0.12.2, x/sys 0.51.0, ultraviolet (2026-12-16), go-colorful 1.5.0, go-runewidth 0.0.34, prometheus/common 0.75.0; Level Zero headers 1.37.0; Go 1.27.5 toolchain.
+
 ## 0.3.1
 
 - Performance & exporter defaults: reduced `xpu-exporter` CPU usage by ~20× (from ~6% to ~0.3% on a 3-GPU host) and cut per-poll collector CPU roughly in half for `xpu-tui`.
